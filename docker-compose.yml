@@ -1,0 +1,69 @@
+version: '3.8'
+
+services:
+  activepieces:
+    image: activepieces/activepieces:latest
+    ports:
+      - "8080:80"
+    depends_on:
+      - postgres
+      - redis
+    environment:
+      - AP_POSTGRES_DATABASE=${AP_POSTGRES_DATABASE}
+      - AP_POSTGRES_USERNAME=${AP_POSTGRES_USERNAME}
+      - AP_POSTGRES_PASSWORD=${AP_POSTGRES_PASSWORD}
+      - AP_POSTGRES_HOST=postgres
+      - AP_REDIS_URL=redis://redis:6379
+      - AP_FRONTEND_URL=http://localhost:8080
+    networks:
+      - services-network
+
+  postgres:
+    image: postgres:15-alpine
+    environment:
+      - POSTGRES_DB=${AP_POSTGRES_DATABASE}
+      - POSTGRES_USER=${AP_POSTGRES_USERNAME}
+      - POSTGRES_PASSWORD=${AP_POSTGRES_PASSWORD}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - services-network
+
+  redis:
+    image: redis:7-alpine
+    networks:
+      - services-network
+
+  chromadb:
+    image: chromadb/chroma
+    ports:
+      - "8000:8000"
+    volumes:
+      - chroma_data:/chroma/chroma
+    networks:
+      - services-network
+
+  embedding-api:
+    build: ./embedding-api
+    ports:
+      - "8001:8000"
+    networks:
+      - services-network
+
+  ollama:
+    image: ollama/ollama
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+    networks:
+      - services-network
+
+volumes:
+  postgres_data:
+  chroma_data:
+  ollama_data:
+
+networks:
+  services-network:
+    driver: bridge
