@@ -1,6 +1,20 @@
+version: "3.9"
+
 services:
+  # -------- Embedding API (texto + multimodal) --------
+  embedding-api:
+    build: ./embedding-api
+    ports:
+      - "8000:8000"
+    networks:
+      - services-network
+    restart: unless-stopped
+
+  # -------- Ollama LLM --------
   ollama:
     image: ollama/ollama
+    environment:
+      - OLLAMA_HOST=0.0.0.0
     ports:
       - "11434:11434"
     volumes:
@@ -8,19 +22,35 @@ services:
     networks:
       - services-network
     restart: unless-stopped
+
+  # -------- Ollama Proxy --------
+  ollama-proxy:
+    image: alpine/socat
+    command: tcp-listen:11434,fork,reuseaddr tcp-connect:host.docker.internal:11434
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - services-network
+    restart: unless-stopped
+
+  # -------- Open WebUI --------
   open-webui:
     image: ghcr.io/open-webui/open-webui:main
     ports:
       - "3000:8080"
     environment:
       - 'OLLAMA_BASE_URL=http://ollama:11434'
+      - 'MODEL_API_URL=http://embedding-api:8000/query'
     volumes:
       - open-webui_data:/app/backend/data
     networks:
       - services-network
     depends_on:
       - ollama
+      - embedding-api
     restart: unless-stopped
+
+  # -------- Activepieces --------
   activepieces:
     image: activepieces/activepieces:latest
     ports:
@@ -43,6 +73,8 @@ services:
     networks:
       - services-network
     restart: unless-stopped
+
+  # -------- Postgres --------
   postgres:
     image: postgres:15-alpine
     environment:
@@ -54,11 +86,15 @@ services:
     networks:
       - services-network
     restart: unless-stopped
+
+  # -------- Redis --------
   redis:
     image: redis:7-alpine
     networks:
       - services-network
     restart: unless-stopped
+
+  # -------- Qdrant --------
   qdrant:
     image: qdrant/qdrant
     ports:
@@ -66,14 +102,6 @@ services:
       - "6334:6334"
     volumes:
       - qdrant_data:/qdrant/storage
-    networks:
-      - services-network
-    restart: unless-stopped
-  ollama-proxy:
-    image: alpine/socat
-    command: tcp-listen:11434,fork,reuseaddr tcp-connect:host.docker.internal:11434
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
     networks:
       - services-network
     restart: unless-stopped
