@@ -1,9 +1,0 @@
-fastapi
-uvicorn
-sentence-transformers
-pydantic
-requests
-torch
-transformers
-Pillow
-pdfplumber
