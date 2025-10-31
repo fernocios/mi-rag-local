@@ -57,27 +57,106 @@ services:
 
   # ⚙️ Sim Studio (automatización visual)
   sim:
-    image: simstudioai/sim:latest
+    image: ghcr.io/simstudioai/simstudio:latest
     container_name: sim
-    profiles:
-      - sim
     ports:
       - "8081:3000"
     networks:
       - mi-rag-network
     depends_on:
-      - ollama
-      - qdrant
-      - embeddings
+      ollama:
+        condition: service_started
+      qdrant:
+        condition: service_started
+      embeddings:
+        condition: service_started
+      sim_db:
+        condition: service_healthy
+      sim_migrations:
+        condition: service_completed_successfully
+      sim_realtime:
+        condition: service_healthy
     environment:
-      - OLLAMA_HOST=http://ollama:11434
-      - VECTOR_DB_URL=http://qdrant:6333
-      - EMBEDDINGS_API=http://embeddings:5000
-      - DISABLE_REGISTRATION=true   # Mantiene cerrado el registro de Sim Studio
+      - NODE_ENV=production
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@sim_db:5432/${POSTGRES_DB:-simstudio}
+      - BETTER_AUTH_URL=${BETTER_AUTH_URL:-http://sim:3000}
+      - NEXT_PUBLIC_APP_URL=${NEXT_PUBLIC_APP_URL:-http://localhost:8081}
+      - BETTER_AUTH_SECRET=${BETTER_AUTH_SECRET:-change-me}
+      - ENCRYPTION_KEY=${ENCRYPTION_KEY:-change-me}
+      - COPILOT_API_KEY=${COPILOT_API_KEY:-}
+      - SIM_AGENT_API_URL=${SIM_AGENT_API_URL:-}
+      - OLLAMA_URL=${OLLAMA_URL:-http://ollama:11434}
+      - SOCKET_SERVER_URL=${SOCKET_SERVER_URL:-http://sim_realtime:3002}
+      - NEXT_PUBLIC_SOCKET_URL=${NEXT_PUBLIC_SOCKET_URL:-http://localhost:8082}
+      - QDRANT_API=${QDRANT_API:-http://qdrant:6333}
+      - EMBEDDINGS_API=${EMBEDDINGS_API:-http://embeddings:5000}
     volumes:
       - ./sim_data:/app/storage
       - ollama_data:/root/.ollama   # Acceso de lectura a los modelos
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "--quiet", "http://127.0.0.1:3000"]
+      interval: 90s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  sim_realtime:
+    image: ghcr.io/simstudioai/realtime:latest
+    container_name: sim_realtime
+    ports:
+      - "8082:3002"
+    networks:
+      - mi-rag-network
+    depends_on:
+      sim_db:
+        condition: service_healthy
+    environment:
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@sim_db:5432/${POSTGRES_DB:-simstudio}
+      - NEXT_PUBLIC_APP_URL=${NEXT_PUBLIC_APP_URL:-http://localhost:8081}
+      - BETTER_AUTH_URL=${BETTER_AUTH_URL:-http://sim:3000}
+      - BETTER_AUTH_SECRET=${BETTER_AUTH_SECRET:-change-me}
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "--quiet", "http://127.0.0.1:3002/health"]
+      interval: 90s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  sim_migrations:
+    image: ghcr.io/simstudioai/migrations:latest
+    container_name: sim_migrations
+    working_dir: /app/packages/db
+    networks:
+      - mi-rag-network
+    depends_on:
+      sim_db:
+        condition: service_healthy
+    environment:
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@sim_db:5432/${POSTGRES_DB:-simstudio}
+    command: ["bun", "run", "db:migrate"]
+    restart: "no"
+
+  sim_db:
+    image: pgvector/pgvector:pg17
+    container_name: sim_db
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    networks:
+      - mi-rag-network
+    environment:
+      - POSTGRES_USER=${POSTGRES_USER:-postgres}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-postgres}
+      - POSTGRES_DB=${POSTGRES_DB:-simstudio}
+    volumes:
+      - sim_postgres_data:/var/lib/postgresql/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
 
   # 💬 AnythingLLM (frontend + backend)
   anythingllm:
@@ -117,3 +196,4 @@ networks:
 # 💾 Volumen persistente para modelos Ollama
 volumes:
   ollama_data:
+  sim_postgres_data:

@@ -13,7 +13,9 @@ No requiere conexión a servicios externos ni API Keys.
 | 🧠 **Ollama** | Motor LLM local (inferencia y generación de texto) | `11434` | `ollama` | Usado por Sim y AnythingLLM |
 | 📊 **Qdrant** | Base de datos vectorial | `6333` | `qdrant` | Usado por Embeddings, Sim y AnythingLLM |
 | 🧬 **Embeddings Service** | API local con Hugging Face (SentenceTransformer, por defecto `sentence-transformers/all-MiniLM-L6-v2`) | `5000` | `embeddings` | Usado por Qdrant, Sim y AnythingLLM |
-| ⚙️ **Sim Studio** | Orquestador de flujos y agentes IA *(profiling opcional)* | `8081` | `sim` | Usa Ollama, Qdrant y Embeddings |
+| ⚙️ **Sim Studio** | Orquestador de flujos y agentes IA | `8081` | `sim` | Usa Ollama, Qdrant, Embeddings y Sim DB |
+| ⚡ **Sim Realtime** | Servidor WebSocket requerido por Sim | `8082` | `sim_realtime` | Conectado a Sim Studio |
+| 🗄️ **Sim DB (Postgres + pgvector)** | Persistencia y embeddings de Sim | `5432` | `sim_db` | Consumido por Sim y Realtime |
 | 💬 **AnythingLLM** | Interfaz de chat/documentos para usuarios finales | `3001` | `anythingllm` | Usa Ollama, Qdrant y Embeddings |
 
 Todos están unidos mediante la red interna de Docker `mi-rag-network`.
@@ -70,19 +72,30 @@ Si querés sobrescribir valores (p.ej. `MODEL_NAME` o credenciales futuras), par
 cp .env.example .env
 ```
 
-### 3️⃣ Levantar los servicios base
+### 3️⃣ Autenticarse en GitHub Container Registry (GHCR)
+
+Sim Studio publica sus imágenes en `ghcr.io`. Autenticá Docker una vez (reemplazá `<usuario>` y `<token>` por tus datos de GitHub):
+
+```bash
+echo <token_personal_con_read_packages> | docker login ghcr.io -u <usuario> --password-stdin
+```
+
+Los tokens clásicos necesitan, como mínimo, el scope `read:packages`.
+
+### 4️⃣ Levantar los servicios base
 
 ```bash
 docker compose up -d --build
 ```
 
-Esto creará 4 contenedores completamente interconectados:  
-`ollama`, `qdrant`, `embeddings`, `anythingllm`.
+Esto creará 7 contenedores completamente interconectados:  
+`ollama`, `qdrant`, `embeddings`, `sim`, `sim_realtime`, `sim_db`, `anythingllm`.  
+`sim_migrations` se ejecuta una sola vez para preparar la base de datos.
 
-> ℹ️ Sim Studio se distribuye desde `simstudioai/sim` en Docker Hub/GHCR.  
-> La imagen no siempre está disponible públicamente; si la necesitás, consulta su repositorio o publícala en un registry accesible y ajusta `docker-compose.yml`.
+> ℹ️ Sim Studio se distribuye desde `ghcr.io/simstudioai/*`.  
+> Sin autenticación válida contra GHCR el stack no podrá descargar las imágenes.
 
-### 4️⃣ Verificar el estado
+### 5️⃣ Verificar el estado
 
 ```bash
 docker ps
@@ -97,7 +110,8 @@ Deberías ver los 5 servicios en ejecución.
 | Servicio | URL |
 |-----------|-----|
 | AnythingLLM (frontend) | [http://localhost:3001](http://localhost:3001) |
-| Sim Studio (backend de agentes) | [http://localhost:8081](http://localhost:8081) *(cuando se habilita el perfil `sim`)* |
+| Sim Studio (backend de agentes) | [http://localhost:8081](http://localhost:8081) |
+| Sim Realtime (sockets) | [http://localhost:8082/health](http://localhost:8082/health) |
 | Qdrant Dashboard | [http://localhost:6333/dashboard](http://localhost:6333/dashboard) |
 | Ollama API | [http://localhost:11434](http://localhost:11434) |
 | Embeddings API | [http://localhost:5000/embed](http://localhost:5000/embed) |
@@ -129,6 +143,8 @@ curl http://localhost:5000/health
 | Sim Studio | Ollama | `http://ollama:11434` |
 | Sim Studio | Qdrant | `http://qdrant:6333` |
 | Sim Studio | Embeddings | `http://embeddings:5000` |
+| Sim Studio | Sim Realtime | `http://sim_realtime:3002` |
+| Sim Studio / Realtime | Sim DB | `postgresql://sim_db:5432` |
 | AnythingLLM | Ollama | `http://ollama:11434` |
 | AnythingLLM | Qdrant | `http://qdrant:6333` |
 | AnythingLLM | Embeddings | `http://embeddings:5000` |
@@ -160,14 +176,14 @@ Los volúmenes locales garantizan que los datos no se pierdan:
 - `./anythingllm_data` → documentos y sesiones.  
 - `./sim_data` → configuraciones de Sim Studio.
 - Volumen Docker `ollama_data` → modelos descargados por Ollama.
+- Volumen Docker `sim_postgres_data` → base de datos de Sim (Postgres + pgvector).
 
-### Habilitar Sim Studio
+### Sim Studio
 
-1. Asegurate de tener acceso a una imagen válida (por ejemplo publicándola en un registry propio o autenticándote contra `ghcr.io` con un token de acceso personal).
-2. Levantá el stack incluyendo el perfil:
-   ```bash
-   docker compose --profile sim up -d --build
-   ```
+- Autenticá Docker contra GHCR antes de levantar el stack (`docker login ghcr.io`).
+- Personalizá los secretos (`BETTER_AUTH_SECRET`, `ENCRYPTION_KEY`, `COPILOT_API_KEY`, etc.) en tu `.env` si necesitás valores distintos.
+- Acceso al panel: [http://localhost:8081](http://localhost:8081). El servidor realtime expone su healthcheck en [http://localhost:8082/health](http://localhost:8082/health).
+- La base Postgres con pgvector queda en el volumen `sim_postgres_data`; respaldala si querés conservar flujos y datasets de Sim.
 
 ---
 
