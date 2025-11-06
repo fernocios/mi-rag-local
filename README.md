@@ -17,6 +17,7 @@ No requiere conexión a servicios externos ni API Keys.
 | ⚡ **Sim Realtime** | Servidor WebSocket requerido por Sim | `8082` | `sim_realtime` | Conectado a Sim Studio |
 | 🗄️ **Sim DB (Postgres + pgvector)** | Persistencia y embeddings de Sim | `5432` | `sim_db` | Consumido por Sim y Realtime |
 | 💬 **AnythingLLM** | Interfaz de chat/documentos para usuarios finales | `3001` | `anythingllm` | Usa Ollama, Qdrant y Embeddings |
+| 🔗 **MCP Gateway** | Expone herramientas MCP para AnythingLLM y puentea con Sim AI | `4000` | `mcp_gateway` | Recibe de AnythingLLM y reenvía a Sim |
 
 Todos están unidos mediante la red interna de Docker `mi-rag-network`.
 
@@ -30,19 +31,24 @@ Todos están unidos mediante la red interna de Docker `mi-rag-network`.
                  │   ↕︎ Frontend para usuarios    │
                  └──────────────┬────────────────┘
                                 │
-                                │
-               ┌────────────────┴────────────────┐
-               │                                 │
-     ┌─────────▼─────────┐            ┌──────────▼─────────┐
-     │     Sim Studio    │            │ Embeddings Service │
-     │ (8081 - orquesta) │◄──────────▶│ (5000 - HF model) │
-     └─────────┬─────────┘            └──────────┬─────────┘
-               │                                 │
-               ▼                                 ▼
-        ┌──────────────┐                 ┌──────────────┐
-        │    Ollama    │                 │   Qdrant     │
-        │ (11434 - LLM)│                 │(6333 - vects)│
-        └──────────────┘                 └──────────────┘
+                                ▼
+                      ┌─────────────────────┐
+                      │    MCP Gateway      │
+                      │ (4000 - MCP → Sim)  │
+                      └──────────┬──────────┘
+                                 │
+               ┌─────────────────▼─────────────────┐
+               │                                   │
+     ┌─────────▼─────────┐             ┌───────────▼─────────┐
+     │     Sim Studio    │             │ Embeddings Service  │
+     │ (8081 - orquesta) │◄───────────▶│ (5000 - HF model)  │
+     └─────────┬─────────┘             └───────────┬─────────┘
+               │                                   │
+               ▼                                   ▼
+        ┌──────────────┐                    ┌──────────────┐
+        │    Ollama    │                    │   Qdrant     │
+        │ (11434 - LLM)│                    │(6333 - vects)│
+        └──────────────┘                    └──────────────┘
 ```
 
 ---
@@ -66,7 +72,7 @@ cd mi-rag-local
 
 ### 2️⃣ (Opcional) Configurar variables locales
 
-Si querés sobrescribir valores (p.ej. `MODEL_NAME` o credenciales futuras), partí del ejemplo incluido:
+Si querés sobrescribir valores (p.ej. `MODEL_NAME` o credenciales para Sim AI), partí del ejemplo incluido:
 
 ```bash
 cp .env.example .env
@@ -88,8 +94,8 @@ Los tokens clásicos necesitan, como mínimo, el scope `read:packages`.
 docker compose up -d --build
 ```
 
-Esto creará 7 contenedores completamente interconectados:  
-`ollama`, `qdrant`, `embeddings`, `sim`, `sim_realtime`, `sim_db`, `anythingllm`.  
+Esto creará 8 contenedores completamente interconectados:  
+`ollama`, `qdrant`, `embeddings`, `sim`, `sim_realtime`, `sim_db`, `anythingllm`, `mcp_gateway`.  
 `sim_migrations` se ejecuta una sola vez para preparar la base de datos.
 
 > ℹ️ Sim Studio se distribuye desde `ghcr.io/simstudioai/*`.  
@@ -101,7 +107,7 @@ Esto creará 7 contenedores completamente interconectados:
 docker ps
 ```
 
-Deberías ver los 5 servicios en ejecución.
+Deberías ver los servicios en ejecución (todos menos `sim_migrations` una vez que concluye).
 
 ---
 
@@ -112,6 +118,7 @@ Deberías ver los 5 servicios en ejecución.
 | AnythingLLM (frontend) | [http://localhost:3001](http://localhost:3001) |
 | Sim Studio (backend de agentes) | [http://localhost:8081](http://localhost:8081) |
 | Sim Realtime (sockets) | [http://localhost:8082/health](http://localhost:8082/health) |
+| MCP Gateway (MCP ↔ Sim AI) | [http://localhost:4000/health](http://localhost:4000/health) |
 | Qdrant Dashboard | [http://localhost:6333/dashboard](http://localhost:6333/dashboard) |
 | Ollama API | [http://localhost:11434](http://localhost:11434) |
 | Embeddings API | [http://localhost:5000/embed](http://localhost:5000/embed) |
@@ -148,9 +155,37 @@ curl http://localhost:5000/health
 | AnythingLLM | Ollama | `http://ollama:11434` |
 | AnythingLLM | Qdrant | `http://qdrant:6333` |
 | AnythingLLM | Embeddings | `http://embeddings:5000` |
+| AnythingLLM | MCP Gateway | `http://mcp_gateway:4000/mcp` |
+| MCP Gateway | Sim Studio | `http://sim:3000/api/run` (configurable vía `SIM_AI_URL`) |
 
 > 🔸 Dentro de la red Docker, **se usa el nombre del servicio**, no `localhost`.  
 > Docker resuelve automáticamente esos nombres mediante su DNS interno.
+
+---
+
+## 🛠️ Configuración de MCP Gateway y Sim AI
+
+El gateway añade compatibilidad **Model Context Protocol (MCP)** para que AnythingLLM pueda invocar flujos de Sim Studio / Sim AI como si fuesen herramientas nativas.
+
+1. Actualizá tu `.env` (o exportá variables) con la URL del flujo de Sim AI que querés ejecutar:
+
+   ```bash
+   SIM_AI_URL=http://localhost:8081/workspace/<workspace-id>/w/<flow-id>/api/run
+   ```
+
+   - Conseguí la URL desde el botón **Share → API** dentro de Sim Studio.
+   - Dentro de Docker usá el hostname `sim` y el puerto interno `3000` (ej.: `http://sim:3000/workspace/...`).
+   - Si tu flujo usa clave, guardala como `SIM_AI_API_KEY` para documentarla (la versión actual del gateway no la envía todavía, pero el valor queda listo para futuras ampliaciones).
+
+2. Volvé a levantar el stack para propagar los cambios:
+
+   ```bash
+   docker compose up -d mcp_gateway
+   ```
+
+3. En AnythingLLM, abrí **Workspace Settings → Model Context Protocol**, añadí un servidor y apuntalo a `http://mcp_gateway:4000/mcp` (desde la UI web). Una vez guardado, la herramienta `sim_ai.prompt` aparecerá para tus agentes y playbooks.
+
+El endpoint expuesto (`/mcp`) implementa `initialize`, `tools/list` y `tools/call`. El gateway registra logs básicos en consola para ayudar a depurar solicitudes entre AnythingLLM y Sim AI.
 
 ---
 
@@ -211,6 +246,7 @@ docker compose logs -f sim
 - **100 % local y privada**: sin llamadas a nubes ni API externas.  
 - **Totalmente modular**: cada componente puede reiniciarse o reemplazarse.  
 - **Interconectada**: todos los servicios se comunican entre sí por HTTP interno.  
+- **Integrada con Sim AI vía MCP**: AnythingLLM invoca flujos de Sim como herramientas nativas.  
 - **Escalable**: podés levantar instancias adicionales de Qdrant o Embeddings.  
 - **Demostrable**: ideal para pruebas, demos o clientes con requerimientos on-premise.  
 
@@ -229,6 +265,15 @@ mi-rag-local/
 ├─ qdrant_data/
 ├─ sim_data/
 ├─ anythingllm_data/
+├─ services/
+│   └─ mcp_gateway/
+│       ├─ Dockerfile
+│       ├─ requirements.txt
+│       └─ app/
+│           ├─ main.py
+│           ├─ models.py
+│           ├─ utils.py
+│           └─ tests/
 ├─ .env.example
 ├─ docker-compose.yml
 ├─ get-docker.sh

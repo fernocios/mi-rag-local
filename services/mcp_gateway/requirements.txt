@@ -1,0 +1,6 @@
+# Runtime and testing dependencies for the MCP gateway service.
+fastapi
+uvicorn
+httpx
+pytest
+pytest-asyncio
